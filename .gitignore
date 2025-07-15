@@ -1,0 +1,15 @@
+.vscode/
+.history/
+.idea/
+*.sublime-workspace
+*.sublime-project
+*.code-workspace
+*.tmp
+*.log
+*.bak
+*.swp
+*.DS_Store
+
+_doc/evaluations/
+_doc/logs/
+_doc/plans/
