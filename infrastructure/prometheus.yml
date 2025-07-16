@@ -1,0 +1,340 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: 'romantic-companion-prod'
+    replica: 'prometheus-1'
+
+rule_files:
+  - "alert_rules.yml"
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+          - alertmanager:9093
+
+scrape_configs:
+  # Prometheus itself
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+    metrics_path: /metrics
+    scrape_interval: 15s
+
+  # Romantic Companion API
+  - job_name: 'romantic-companion-api'
+    static_configs:
+      - targets: ['romantic-companion-api:8000']
+    metrics_path: /metrics
+    scrape_interval: 15s
+    scrape_timeout: 10s
+    honor_labels: true
+    params:
+      format: ['prometheus']
+
+  # PostgreSQL Database
+  - job_name: 'postgresql'
+    static_configs:
+      - targets: ['postgres:5432']
+    metrics_path: /metrics
+    scrape_interval: 30s
+
+  # Redis Cache
+  - job_name: 'redis'
+    static_configs:
+      - targets: ['redis:6379']
+    metrics_path: /metrics
+    scrape_interval: 30s
+
+  # MongoDB Analytics
+  - job_name: 'mongodb'
+    static_configs:
+      - targets: ['mongo:27017']
+    metrics_path: /metrics
+    scrape_interval: 30s
+
+  # RabbitMQ Message Queue
+  - job_name: 'rabbitmq'
+    static_configs:
+      - targets: ['rabbitmq:15672']
+    metrics_path: /api/metrics
+    scrape_interval: 30s
+
+  # Nginx Reverse Proxy
+  - job_name: 'nginx'
+    static_configs:
+      - targets: ['nginx:8080']
+    metrics_path: /nginx_status
+    scrape_interval: 30s
+
+  # Node Exporter for system metrics
+  - job_name: 'node-exporter'
+    static_configs:
+      - targets: ['node-exporter:9100']
+    scrape_interval: 30s
+
+  # Application-specific metrics
+  - job_name: 'romantic-companion-business'
+    static_configs:
+      - targets: ['romantic-companion-api:8000']
+    metrics_path: /metrics/business
+    scrape_interval: 60s
+    scrape_timeout: 30s
+
+  # Voice processing metrics
+  - job_name: 'voice-processing'
+    static_configs:
+      - targets: ['romantic-companion-api:8000']
+    metrics_path: /metrics/voice
+    scrape_interval: 30s
+
+  # Multi-modal processing metrics
+  - job_name: 'multimodal-processing'
+    static_configs:
+      - targets: ['romantic-companion-api:8000']
+    metrics_path: /metrics/multimodal
+    scrape_interval: 30s
+
+  # Analytics engine metrics
+  - job_name: 'analytics-engine'
+    static_configs:
+      - targets: ['romantic-companion-api:8000']
+    metrics_path: /metrics/analytics
+    scrape_interval: 60s
+
+  # Performance optimization metrics
+  - job_name: 'performance-optimization'
+    static_configs:
+      - targets: ['romantic-companion-api:8000']
+    metrics_path: /metrics/performance
+    scrape_interval: 30s
+
+  # Romantic features metrics
+  - job_name: 'romantic-features'
+    static_configs:
+      - targets: ['romantic-companion-api:8000']
+    metrics_path: /metrics/romantic
+    scrape_interval: 60s
+
+  # User engagement metrics
+  - job_name: 'user-engagement'
+    static_configs:
+      - targets: ['romantic-companion-api:8000']
+    metrics_path: /metrics/engagement
+    scrape_interval: 120s
+
+  # Relationship health metrics
+  - job_name: 'relationship-health'
+    static_configs:
+      - targets: ['romantic-companion-api:8000']
+    metrics_path: /metrics/health
+    scrape_interval: 300s
+
+  # Security metrics
+  - job_name: 'security-metrics'
+    static_configs:
+      - targets: ['romantic-companion-api:8000']
+    metrics_path: /metrics/security
+    scrape_interval: 60s
+
+  # Error tracking
+  - job_name: 'error-tracking'
+    static_configs:
+      - targets: ['romantic-companion-api:8000']
+    metrics_path: /metrics/errors
+    scrape_interval: 30s
+
+# Recording rules for complex queries
+recording_rules:
+  - name: romantic_companion_rules
+    rules:
+      # API response time percentiles
+      - record: romantic_companion:api_response_time_p95
+        expr: histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m]))
+      
+      - record: romantic_companion:api_response_time_p99
+        expr: histogram_quantile(0.99, rate(http_request_duration_seconds_bucket[5m]))
+
+      # Error rates
+      - record: romantic_companion:error_rate_5m
+        expr: rate(http_requests_total{status=~"5.."}[5m]) / rate(http_requests_total[5m])
+
+      - record: romantic_companion:error_rate_1h
+        expr: rate(http_requests_total{status=~"5.."}[1h]) / rate(http_requests_total[1h])
+
+      # User engagement rates
+      - record: romantic_companion:active_users_5m
+        expr: increase(user_sessions_total[5m])
+
+      - record: romantic_companion:voice_usage_rate
+        expr: rate(voice_interactions_total[5m])
+
+      - record: romantic_companion:multimodal_usage_rate
+        expr: rate(multimodal_interactions_total[5m])
+
+      # Relationship health trends
+      - record: romantic_companion:avg_relationship_health
+        expr: avg(relationship_health_score)
+
+      - record: romantic_companion:relationship_health_trend
+        expr: deriv(romantic_companion:avg_relationship_health[1h])
+
+      # System resource utilization
+      - record: romantic_companion:cpu_usage_avg
+        expr: avg(rate(cpu_usage_seconds_total[5m]))
+
+      - record: romantic_companion:memory_usage_avg
+        expr: avg(memory_usage_bytes) / avg(memory_total_bytes)
+
+      - record: romantic_companion:disk_usage_avg
+        expr: avg(disk_usage_bytes) / avg(disk_total_bytes)
+
+      # Cache performance
+      - record: romantic_companion:cache_hit_rate
+        expr: cache_hits_total / (cache_hits_total + cache_misses_total)
+
+      # Database performance
+      - record: romantic_companion:db_connection_usage
+        expr: db_connections_active / db_connections_max
+
+      - record: romantic_companion:db_query_time_avg
+        expr: avg(db_query_duration_seconds)
+
+      # Feature usage patterns
+      - record: romantic_companion:feature_usage_rate
+        expr: rate(feature_usage_total[5m])
+
+      - record: romantic_companion:popular_features
+        expr: topk(10, sum by (feature_name) (rate(feature_usage_total[1h])))
+
+      # AI processing metrics
+      - record: romantic_companion:ai_processing_time_avg
+        expr: avg(ai_processing_duration_seconds)
+
+      - record: romantic_companion:ai_accuracy_rate
+        expr: ai_correct_predictions / ai_total_predictions
+
+      # Business metrics
+      - record: romantic_companion:user_satisfaction_avg
+        expr: avg(user_satisfaction_score)
+
+      - record: romantic_companion:daily_active_users
+        expr: count(increase(user_sessions_total[24h]) > 0)
+
+      - record: romantic_companion:user_retention_rate
+        expr: count(increase(user_sessions_total[7d]) > 0) / count(increase(user_registrations_total[7d]) > 0)
+
+# Alert rules configuration
+alert_rules:
+  - name: romantic_companion_alerts
+    rules:
+      # High error rate
+      - alert: HighErrorRate
+        expr: romantic_companion:error_rate_5m > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High error rate detected"
+          description: "Error rate is {{ $value | humanizePercentage }} for the last 5 minutes"
+
+      # API response time too high
+      - alert: HighResponseTime
+        expr: romantic_companion:api_response_time_p95 > 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High API response time"
+          description: "95th percentile response time is {{ $value }}s"
+
+      # Database connection issues
+      - alert: HighDatabaseConnections
+        expr: romantic_companion:db_connection_usage > 0.8
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "High database connection usage"
+          description: "Database connection usage is {{ $value | humanizePercentage }}"
+
+      # Memory usage too high
+      - alert: HighMemoryUsage
+        expr: romantic_companion:memory_usage_avg > 0.9
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "High memory usage"
+          description: "Memory usage is {{ $value | humanizePercentage }}"
+
+      # CPU usage too high
+      - alert: HighCPUUsage
+        expr: romantic_companion:cpu_usage_avg > 0.8
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High CPU usage"
+          description: "CPU usage is {{ $value | humanizePercentage }}"
+
+      # Low cache hit rate
+      - alert: LowCacheHitRate
+        expr: romantic_companion:cache_hit_rate < 0.7
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Low cache hit rate"
+          description: "Cache hit rate is {{ $value | humanizePercentage }}"
+
+      # Service down
+      - alert: ServiceDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Service {{ $labels.job }} is down"
+          description: "Service has been down for more than 1 minute"
+
+      # Relationship health declining
+      - alert: RelationshipHealthDeclining
+        expr: romantic_companion:relationship_health_trend < -0.1
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Overall relationship health is declining"
+          description: "Relationship health trend is {{ $value }}"
+
+      # Low user satisfaction
+      - alert: LowUserSatisfaction
+        expr: romantic_companion:user_satisfaction_avg < 0.6
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Low user satisfaction detected"
+          description: "Average user satisfaction is {{ $value }}"
+
+      # AI processing issues
+      - alert: AIProcessingSlowdown
+        expr: romantic_companion:ai_processing_time_avg > 5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "AI processing is slow"
+          description: "Average AI processing time is {{ $value }}s"
+
+      # Low AI accuracy
+      - alert: LowAIAccuracy
+        expr: romantic_companion:ai_accuracy_rate < 0.7
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "AI accuracy is low"
+          description: "AI accuracy rate is {{ $value | humanizePercentage }}"
