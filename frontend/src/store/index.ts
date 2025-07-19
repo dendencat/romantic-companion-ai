@@ -14,6 +14,8 @@ import analyticsReducer from './slices/analyticsSlice';
 import featuresReducer from './slices/featuresSlice';
 import contentReducer from './slices/contentSlice';
 import voiceReducer from './slices/voiceSlice';
+import virtualDatesReducer from './slices/virtualDatesSlice';
+import personalityReducer from './slices/personalitySlice';
 
 // Root reducer
 const rootReducer = combineReducers({
@@ -26,6 +28,8 @@ const rootReducer = combineReducers({
   features: featuresReducer,
   content: contentReducer,
   voice: voiceReducer,
+  virtualDates: virtualDatesReducer,
+  personality: personalityReducer,
 });
 
 // Persist configuration
