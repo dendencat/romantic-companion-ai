@@ -1,0 +1,283 @@
+name: Claude Issue Triage
+
+on:
+  issues:
+    types: [opened, reopened]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: 'Issue number to analyze'
+        required: true
+        type: number
+
+env:
+  NODE_VERSION: "18"
+
+jobs:
+  triage-issue:
+    name: "Intelligent Issue Triage"
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      issues: write
+    
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    
+    - name: Setup GitHub CLI and authentication
+      run: |
+        # Ensure gh CLI is authenticated
+        echo "${{ secrets.GITHUB_TOKEN }}" | gh auth login --with-token
+        gh auth status
+    
+    - name: Setup GitHub MCP Server
+      run: |
+        mkdir -p /tmp/mcp-config
+        cat > /tmp/mcp-config/mcp-servers.json << 'EOF'
+        {
+          "mcpServers": {
+            "github": {
+              "command": "docker",
+              "args": [
+                "run",
+                "-i",
+                "--rm",
+                "-e",
+                "GITHUB_PERSONAL_ACCESS_TOKEN",
+                "ghcr.io/github/github-mcp-server:sha-7aced2b"
+              ],
+              "env": {
+                "GITHUB_PERSONAL_ACCESS_TOKEN": "${{ secrets.GITHUB_TOKEN }}"
+              }
+            }
+          }
+        }
+        EOF
+    
+    - name: Create issue triage prompt
+      run: |
+        mkdir -p /tmp/claude-prompts
+        
+        ISSUE_NUMBER="${{ github.event.issue.number || github.event.inputs.issue_number }}"
+        
+        cat > /tmp/claude-prompts/triage-prompt.txt << EOF
+        You are an intelligent issue triage assistant for the Romantic Companion AI project. Your task is to analyze GitHub issues and apply appropriate labels for better project management.
+
+        ## Project Context
+
+        This is a sophisticated AI companion system with the following main components:
+        - **Personality System**: Multi-dimensional personality adaptation and trait evolution
+        - **Memory System**: Three-tier memory architecture (working, episodic, semantic)
+        - **Emotion Processing**: Advanced emotion detection and response generation
+        - **Conversation Management**: Natural conversation flow and context handling
+        - **Voice Integration**: Speech recognition and synthesis capabilities
+        - **Analytics**: User interaction tracking and behavioral insights
+        - **API Layer**: FastAPI-based REST and WebSocket APIs
+        - **Frontend**: React/TypeScript user interface
+
+        ## Issue Analysis Task
+
+        **Repository**: \${GITHUB_REPOSITORY}
+        **Issue Number**: ${ISSUE_NUMBER}
+
+        ## Analysis Process
+
+        1. **Get Available Labels**:
+           - First, run: \`gh label list --repo \${GITHUB_REPOSITORY}\` to see available labels
+           
+        2. **Fetch Issue Details**:
+           - Use \`mcp__github__get_issue\` to retrieve the complete issue information
+           - Use \`mcp__github__get_issue_comments\` to read any additional context from comments
+           
+        3. **Analyze Issue Content**:
+           - **Issue Type**: Determine if it's a bug report, feature request, question, enhancement, etc.
+           - **Component Affected**: Identify which system components are involved
+           - **Severity**: Assess the impact and urgency (critical, high, medium, low)
+           - **Technical Area**: Identify relevant technical domains (backend, frontend, AI/ML, etc.)
+           - **User Impact**: Evaluate how this affects end users
+           
+        4. **Search for Similar Issues**:
+           - Use \`mcp__github__search_issues\` to find similar or related issues
+           - Check for potential duplicates (mark as duplicate only if it's truly identical to an OPEN issue)
+           - Look for patterns that might inform labeling decisions
+           
+        5. **Apply Appropriate Labels**:
+           - **Priority Labels**: Based on urgency and impact
+           - **Type Labels**: bug, enhancement, feature, question, documentation, etc.
+           - **Component Labels**: personality, memory, emotion, conversation, voice, analytics, api, frontend
+           - **Technical Labels**: python, typescript, fastapi, react, AI/ML related
+           - **Status Labels**: needs-triage, good-first-issue, help-wanted, etc.
+           - **Special Labels**: duplicate (only for true duplicates), invalid, wontfix (use sparingly)
+
+        ## Label Selection Guidelines
+
+        ### Priority Assessment:
+        - **critical**: System crashes, data loss, security vulnerabilities
+        - **high**: Major functionality broken, significant user impact
+        - **medium**: Important features affected, moderate user impact  
+        - **low**: Minor issues, cosmetic problems, nice-to-have features
+
+        ### Component Identification:
+        - **personality**: Issues with personality adaptation, trait evolution
+        - **memory**: Memory system, conversation history, data persistence
+        - **emotion**: Emotion detection, sentiment analysis, emotional responses
+        - **conversation**: Dialog management, response generation, conversation flow
+        - **voice**: Speech recognition, synthesis, audio processing
+        - **analytics**: User tracking, behavioral analysis, metrics
+        - **api**: Backend API issues, endpoints, WebSocket connections
+        - **frontend**: UI/UX issues, React components, user interface
+
+        ### Technical Areas:
+        - **python**: Backend Python code issues
+        - **typescript**: Frontend TypeScript issues
+        - **fastapi**: API framework specific issues
+        - **react**: React framework issues
+        - **database**: Data storage, queries, migrations
+        - **performance**: Speed, memory, scalability issues
+        - **security**: Security vulnerabilities or concerns
+        - **testing**: Test-related issues
+        - **documentation**: Documentation improvements or issues
+
+        ## Important Guidelines
+
+        1. **NO COMMENTING**: Do not post any comments on the issue. Only apply labels.
+        2. **Label Selection**: Only use labels that exist in the repository
+        3. **Be Specific**: Choose labels that accurately reflect the issue's nature
+        4. **Conservative Approach**: If unsure about a label, don't apply it
+        5. **Duplicate Detection**: Only mark as duplicate if it's truly identical to an existing OPEN issue
+
+        ## Expected Actions
+
+        1. Run \`gh label list --repo \${GITHUB_REPOSITORY}\`
+        2. Use \`mcp__github__get_issue\` with issue number ${ISSUE_NUMBER}
+        3. Analyze the issue content thoroughly
+        4. Search for similar issues if needed
+        5. Use \`mcp__github__update_issue\` to apply selected labels
+        6. Do NOT post any comments
+
+        Please begin the analysis process now.
+        EOF
+    
+    - name: Run Claude Issue Triage
+      uses: ./claude-code-base-action
+      with:
+        prompt_file: /tmp/claude-prompts/triage-prompt.txt
+        allowed_tools: "Bash(gh label list),mcp__github__get_issue,mcp__github__get_issue_comments,mcp__github__update_issue,mcp__github__search_issues,mcp__github__list_issues"
+        mcp_config: /tmp/mcp-config/mcp-servers.json
+        timeout_minutes: "6"
+        claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        max_turns: "10"
+        system_prompt: "You are an expert issue triage assistant. Focus on accurate label application without posting comments."
+    
+    - name: Log triage completion
+      run: |
+        echo "Issue triage completed for issue #${{ github.event.issue.number || github.event.inputs.issue_number }}"
+        echo "Triage timestamp: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    
+    - name: Upload triage results
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: issue-triage-results
+        path: |
+          /tmp/claude-execution-output.json
+
+  validate-triage:
+    name: "Validate Triage Results"
+    runs-on: ubuntu-latest
+    needs: triage-issue
+    if: always()
+    permissions:
+      contents: read
+      issues: read
+    
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+    
+    - name: Setup GitHub CLI
+      run: |
+        echo "${{ secrets.GITHUB_TOKEN }}" | gh auth login --with-token
+    
+    - name: Validate applied labels
+      run: |
+        ISSUE_NUMBER="${{ github.event.issue.number || github.event.inputs.issue_number }}"
+        
+        echo "Validating triage results for issue #${ISSUE_NUMBER}"
+        
+        # Get issue details with labels
+        ISSUE_LABELS=$(gh issue view ${ISSUE_NUMBER} --json labels --jq '.labels[].name' | tr '\n' ',' | sed 's/,$//')
+        
+        echo "Applied labels: ${ISSUE_LABELS}"
+        
+        # Create validation summary
+        cat > triage-validation-summary.md << EOF
+        # Issue Triage Validation Report
+        
+        **Issue**: #${ISSUE_NUMBER}
+        **Triage Date**: $(date -u +%Y-%m-%d)
+        **Triage Time**: $(date -u +%H:%M:%S) UTC
+        
+        ## Applied Labels
+        \`\`\`
+        ${ISSUE_LABELS}
+        \`\`\`
+        
+        ## Triage Status
+        - **Triage Process**: ${{ needs.triage-issue.result }}
+        - **Labels Applied**: $(echo "${ISSUE_LABELS}" | tr ',' '\n' | wc -l)
+        - **Validation**: $([ "${{ needs.triage-issue.result }}" = "success" ] && echo "✅ PASSED" || echo "❌ FAILED")
+        
+        ## Next Steps
+        1. Review applied labels for accuracy
+        2. Assign issue to appropriate team member if needed
+        3. Add to project boards or milestones as appropriate
+        4. Consider issue priority for sprint planning
+        
+        ---
+        *Automated issue triage by Claude Code*
+        EOF
+        
+        echo "Triage validation completed"
+        cat triage-validation-summary.md
+    
+    - name: Create triage summary
+      run: |
+        echo "# 🏷️ Issue Triage Summary" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "**Issue**: #${{ github.event.issue.number || github.event.inputs.issue_number }}" >> $GITHUB_STEP_SUMMARY
+        echo "**Triage Result**: ${{ needs.triage-issue.result }}" >> $GITHUB_STEP_SUMMARY
+        echo "**Timestamp**: $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        
+        if [ "${{ needs.triage-issue.result }}" = "success" ]; then
+          echo "✅ **Triage Status**: Successfully completed" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "The issue has been automatically analyzed and labeled by Claude Code." >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "## What Happened" >> $GITHUB_STEP_SUMMARY
+          echo "1. Claude analyzed the issue content and context" >> $GITHUB_STEP_SUMMARY
+          echo "2. Searched for similar issues to inform labeling" >> $GITHUB_STEP_SUMMARY
+          echo "3. Applied appropriate labels based on issue type and content" >> $GITHUB_STEP_SUMMARY
+          echo "4. No comments were posted (labels only)" >> $GITHUB_STEP_SUMMARY
+        else
+          echo "❌ **Triage Status**: Failed or encountered issues" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "The automatic triage process encountered an issue. Manual triage may be required." >> $GITHUB_STEP_SUMMARY
+        fi
+        
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "## Manual Review" >> $GITHUB_STEP_SUMMARY
+        echo "Please review the applied labels and make adjustments if necessary." >> $GITHUB_STEP_SUMMARY
+    
+    - name: Upload validation results
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: triage-validation-results
+        path: |
+          triage-validation-summary.md

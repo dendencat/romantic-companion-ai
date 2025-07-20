@@ -1,0 +1,536 @@
+name: Claude Code Analysis
+
+on:
+  pull_request:
+    branches: [ main, develop ]
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      analysis_type:
+        description: 'Type of analysis to perform'
+        required: true
+        default: 'comprehensive'
+        type: choice
+        options:
+        - quick
+        - comprehensive
+        - security
+        - performance
+
+env:
+  NODE_VERSION: "18"
+
+jobs:
+  claude-code-review:
+    name: "Claude Code Review"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    
+    - name: Setup Claude Code analysis environment
+      run: |
+        # Create analysis configuration directory
+        mkdir -p /tmp/claude-analysis
+        
+        # Create comprehensive prompt for code analysis
+        cat > /tmp/claude-analysis/code-review-prompt.txt << 'EOF'
+        You are an expert code reviewer for the Romantic Companion AI project. Your task is to perform a comprehensive code analysis focusing on:
+
+        ## Analysis Scope
+        
+        1. **Code Quality Assessment**:
+           - Review code structure, readability, and maintainability
+           - Check for adherence to project coding standards
+           - Identify potential improvements or refactoring opportunities
+           - Validate proper error handling and edge cases
+        
+        2. **Security Analysis**:
+           - Review for potential security vulnerabilities
+           - Check for proper input validation and sanitization
+           - Verify secure handling of sensitive data
+           - Validate authentication and authorization mechanisms
+        
+        3. **Performance Considerations**:
+           - Identify potential performance bottlenecks
+           - Review database queries and data access patterns
+           - Check for memory leaks or resource management issues
+           - Validate async/await usage and concurrency handling
+        
+        4. **Architecture Review**:
+           - Assess adherence to project architecture principles
+           - Review component interactions and dependencies
+           - Validate proper separation of concerns
+           - Check for design pattern implementation
+        
+        5. **Testing Coverage**:
+           - Review test quality and coverage
+           - Identify missing test scenarios
+           - Validate test isolation and reliability
+           - Check for proper mocking and fixture usage
+        
+        ## Project Context
+        
+        This is a sophisticated AI companion system with the following key components:
+        - **Personality System**: Multi-dimensional personality adaptation
+        - **Memory System**: Three-tier memory architecture (working, episodic, semantic)
+        - **Emotion Processing**: Advanced emotion detection and response
+        - **Conversation Management**: Natural conversation flow and context
+        - **Voice Integration**: Speech recognition and synthesis
+        - **Analytics**: User interaction tracking and insights
+        
+        ## Analysis Instructions
+        
+        1. **File Analysis**: 
+           - Read and analyze changed files in this PR/commit
+           - Focus on the most critical changes first
+           - Use the Read tool to examine specific files
+        
+        2. **Context Understanding**:
+           - Review related files for context
+           - Check test files for the components being changed
+           - Understand the impact of changes on the overall system
+        
+        3. **Issue Identification**:
+           - Identify specific issues with line numbers
+           - Categorize issues by severity (critical, major, minor)
+           - Provide specific, actionable recommendations
+        
+        4. **Best Practices Validation**:
+           - Check against Python/TypeScript best practices
+           - Validate async programming patterns
+           - Review error handling and logging
+        
+        5. **Documentation Review**:
+           - Check for adequate code documentation
+           - Validate docstring quality and completeness
+           - Review inline comments for clarity
+        
+        ## Analysis Output Format
+        
+        Please structure your analysis as follows:
+        
+        ```markdown
+        # Code Analysis Report
+        
+        ## Summary
+        [Brief overview of changes and overall assessment]
+        
+        ## Critical Issues (if any)
+        ### File: path/to/file.py:line_number
+        - **Issue**: Description of the problem
+        - **Impact**: Potential consequences
+        - **Recommendation**: Specific fix or improvement
+        
+        ## Major Issues (if any)
+        [Same format as Critical Issues]
+        
+        ## Minor Issues and Improvements
+        [Same format, focusing on code quality improvements]
+        
+        ## Security Considerations
+        [Security-specific findings and recommendations]
+        
+        ## Performance Notes
+        [Performance-related observations and suggestions]
+        
+        ## Testing Recommendations
+        [Suggestions for improving test coverage or quality]
+        
+        ## Overall Assessment
+        - **Code Quality**: [Rating and summary]
+        - **Security**: [Assessment and key points]
+        - **Performance**: [Evaluation and recommendations]
+        - **Maintainability**: [Long-term considerations]
+        
+        ## Recommendations
+        1. [Prioritized list of recommended actions]
+        2. [...]
+        ```
+        
+        ## Tools Available
+        
+        - Use the Read tool to examine files
+        - Use the Grep tool to search for patterns
+        - Use the Glob tool to find related files
+        - Use the Bash tool for git operations or file analysis
+        
+        Please begin your analysis by examining the changed files and providing a comprehensive review.
+        EOF
+    
+    - name: Create analysis settings
+      run: |
+        # Create Claude Code settings for this analysis
+        cat > /tmp/claude-analysis/claude-settings.json << 'EOF'
+        {
+          "max_tokens": 8000,
+          "temperature": 0.1,
+          "system_prompt_additions": [
+            "You are an expert code reviewer with deep knowledge of Python, TypeScript, AI systems, and software architecture.",
+            "Focus on providing actionable, specific feedback that helps improve code quality and maintainability.",
+            "When reviewing AI/ML code, pay special attention to data handling, model interactions, and performance implications."
+          ]
+        }
+        EOF
+    
+    - name: Run Claude Code Analysis
+      uses: ./claude-code-base-action
+      with:
+        prompt_file: /tmp/claude-analysis/code-review-prompt.txt
+        allowed_tools: "Read,Grep,Glob,Bash,LS"
+        settings: /tmp/claude-analysis/claude-settings.json
+        timeout_minutes: "10"
+        claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        max_turns: "15"
+    
+    - name: Upload analysis results
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: claude-code-analysis-results
+        path: |
+          /tmp/claude-execution-output.json
+
+  claude-security-analysis:
+    name: "Claude Security Analysis"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event.inputs.analysis_type == 'security' || github.event.inputs.analysis_type == 'comprehensive'
+    permissions:
+      contents: read
+      security-events: write
+    
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    
+    - name: Setup security analysis environment
+      run: |
+        mkdir -p /tmp/claude-security
+        
+        cat > /tmp/claude-security/security-analysis-prompt.txt << 'EOF'
+        You are a cybersecurity expert specializing in AI application security. Perform a comprehensive security analysis of this Romantic Companion AI codebase.
+
+        ## Security Analysis Focus Areas
+
+        1. **Authentication & Authorization**:
+           - Review OAuth token handling and storage
+           - Check for proper session management
+           - Validate API key security practices
+           - Assess user authentication mechanisms
+
+        2. **Data Protection**:
+           - Review handling of sensitive user data
+           - Check encryption at rest and in transit
+           - Validate data sanitization and validation
+           - Assess PII (Personally Identifiable Information) handling
+
+        3. **Input Validation**:
+           - Check for SQL injection vulnerabilities
+           - Review XSS prevention measures
+           - Validate input sanitization across all endpoints
+           - Check for command injection risks
+
+        4. **API Security**:
+           - Review API endpoint security
+           - Check rate limiting implementations
+           - Validate CORS configurations
+           - Assess webhook security
+
+        5. **AI/ML Security**:
+           - Review prompt injection vulnerabilities
+           - Check for model manipulation risks
+           - Validate AI response filtering
+           - Assess training data security
+
+        6. **Infrastructure Security**:
+           - Review Docker and container security
+           - Check environment variable handling
+           - Validate secrets management
+           - Assess logging and monitoring security
+
+        ## Analysis Instructions
+
+        1. **Scan Critical Files**:
+           - Authentication modules
+           - API route handlers
+           - Database interaction code
+           - Configuration files
+           - Environment setup
+
+        2. **Pattern Detection**:
+           - Search for common vulnerability patterns
+           - Check for hardcoded secrets or credentials
+           - Look for unsafe string operations
+           - Identify potential injection points
+
+        3. **AI-Specific Security**:
+           - Review conversation handling for prompt injection
+           - Check personality system for manipulation
+           - Validate memory system data security
+           - Assess voice processing security
+
+        ## Security Report Format
+
+        ```markdown
+        # Security Analysis Report
+
+        ## Executive Summary
+        [High-level security assessment and critical findings]
+
+        ## Critical Vulnerabilities
+        ### [Vulnerability Type] - [Severity: CRITICAL/HIGH/MEDIUM/LOW]
+        - **Location**: file:line_number
+        - **Description**: Detailed vulnerability description
+        - **Impact**: Potential security impact
+        - **Recommendation**: Specific remediation steps
+        - **CVSS Score**: [If applicable]
+
+        ## Security Recommendations
+        1. **Immediate Actions**: [Critical fixes needed now]
+        2. **Short-term Improvements**: [Important security enhancements]
+        3. **Long-term Considerations**: [Strategic security improvements]
+
+        ## Compliance Considerations
+        - GDPR compliance for user data
+        - AI ethics and safety considerations
+        - Data retention and deletion policies
+
+        ## Security Best Practices Validation
+        [Assessment of current security practices against industry standards]
+        ```
+
+        Please begin by systematically analyzing the security posture of this AI companion system.
+        EOF
+    
+    - name: Run Claude Security Analysis
+      uses: ./claude-code-base-action
+      with:
+        prompt_file: /tmp/claude-security/security-analysis-prompt.txt
+        allowed_tools: "Read,Grep,Glob,Bash,LS"
+        timeout_minutes: "8"
+        claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        max_turns: "12"
+    
+    - name: Upload security analysis results
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: claude-security-analysis-results
+        path: |
+          /tmp/claude-execution-output.json
+
+  claude-performance-analysis:
+    name: "Claude Performance Analysis"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event.inputs.analysis_type == 'performance' || github.event.inputs.analysis_type == 'comprehensive'
+    permissions:
+      contents: read
+    
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    
+    - name: Setup performance analysis environment
+      run: |
+        mkdir -p /tmp/claude-performance
+        
+        cat > /tmp/claude-performance/performance-analysis-prompt.txt << 'EOF'
+        You are a performance engineering expert specializing in AI applications. Analyze this Romantic Companion AI system for performance optimization opportunities.
+
+        ## Performance Analysis Scope
+
+        1. **Algorithm Efficiency**:
+           - Review computational complexity of core algorithms
+           - Analyze personality adaptation algorithms
+           - Assess memory consolidation processes
+           - Review emotion processing efficiency
+
+        2. **Database Performance**:
+           - Review query patterns and indexing strategies
+           - Analyze data access patterns
+           - Check for N+1 query problems
+           - Validate connection pooling and caching
+
+        3. **Memory Management**:
+           - Review memory usage patterns
+           - Identify potential memory leaks
+           - Analyze garbage collection impact
+           - Check for memory-intensive operations
+
+        4. **Async/Concurrency**:
+           - Review async/await usage patterns
+           - Analyze concurrent processing opportunities
+           - Check for blocking operations
+           - Validate thread safety
+
+        5. **AI/ML Performance**:
+           - Review model inference efficiency
+           - Analyze response generation performance
+           - Check conversation processing speed
+           - Assess voice processing latency
+
+        6. **API Performance**:
+           - Review endpoint response times
+           - Analyze request processing efficiency
+           - Check for performance bottlenecks
+           - Validate caching strategies
+
+        ## Performance Metrics Focus
+
+        - **Response Time**: API endpoint latency
+        - **Throughput**: Requests per second capacity
+        - **Resource Usage**: CPU, memory, I/O efficiency
+        - **Scalability**: Performance under load
+        - **Caching**: Cache hit rates and effectiveness
+
+        ## Analysis Instructions
+
+        1. **Critical Path Analysis**:
+           - Identify performance-critical code paths
+           - Focus on conversation processing pipeline
+           - Review personality adaptation performance
+           - Analyze memory system efficiency
+
+        2. **Bottleneck Identification**:
+           - Look for synchronous operations that could be async
+           - Find inefficient loops or recursive operations
+           - Identify database query inefficiencies
+           - Spot memory allocation patterns
+
+        3. **Optimization Opportunities**:
+           - Suggest algorithmic improvements
+           - Recommend caching strategies
+           - Identify parallelization opportunities
+           - Propose resource optimization
+
+        ## Performance Report Format
+
+        ```markdown
+        # Performance Analysis Report
+
+        ## Executive Summary
+        [Overall performance assessment and key findings]
+
+        ## Performance Bottlenecks
+        ### [Component/Function] - Impact: [HIGH/MEDIUM/LOW]
+        - **Location**: file:line_number
+        - **Issue**: Performance problem description
+        - **Current Performance**: [Metrics if available]
+        - **Optimization**: Specific improvement recommendations
+        - **Expected Impact**: Performance improvement estimate
+
+        ## Optimization Recommendations
+        ### Immediate Optimizations (Quick Wins)
+        1. [High-impact, low-effort improvements]
+
+        ### Strategic Optimizations (Long-term)
+        1. [Architectural or algorithmic improvements]
+
+        ## Performance Metrics
+        - **Critical Path Latency**: [Analysis]
+        - **Memory Efficiency**: [Assessment]
+        - **Database Performance**: [Evaluation]
+        - **Concurrency**: [Review]
+
+        ## Scaling Considerations
+        [Analysis of how the system will perform under increased load]
+        ```
+
+        Please analyze the performance characteristics of this AI companion system.
+        EOF
+    
+    - name: Run Claude Performance Analysis
+      uses: ./claude-code-base-action
+      with:
+        prompt_file: /tmp/claude-performance/performance-analysis-prompt.txt
+        allowed_tools: "Read,Grep,Glob,Bash,LS"
+        timeout_minutes: "8"
+        claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        max_turns: "12"
+    
+    - name: Upload performance analysis results
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: claude-performance-analysis-results
+        path: |
+          /tmp/claude-execution-output.json
+
+  analysis-summary:
+    name: "Analysis Summary"
+    runs-on: ubuntu-latest
+    needs: [claude-code-review, claude-security-analysis, claude-performance-analysis]
+    if: always()
+    
+    steps:
+    - name: Download all analysis artifacts
+      uses: actions/download-artifact@v4
+      with:
+        path: analysis-results
+    
+    - name: Generate analysis summary
+      run: |
+        echo "# 🔍 Claude Code Analysis Summary" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "**Analysis Date**: $(date -u +%Y-%m-%d)" >> $GITHUB_STEP_SUMMARY
+        echo "**Analysis Time**: $(date -u +%H:%M:%S) UTC" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        
+        # Code Review Results
+        if [ "${{ needs.claude-code-review.result }}" = "success" ]; then
+          echo "✅ **Code Review Analysis**: COMPLETED" >> $GITHUB_STEP_SUMMARY
+        else
+          echo "❌ **Code Review Analysis**: FAILED" >> $GITHUB_STEP_SUMMARY
+        fi
+        
+        # Security Analysis Results
+        if [ "${{ needs.claude-security-analysis.result }}" = "success" ]; then
+          echo "✅ **Security Analysis**: COMPLETED" >> $GITHUB_STEP_SUMMARY
+        elif [ "${{ needs.claude-security-analysis.result }}" = "skipped" ]; then
+          echo "⏭️ **Security Analysis**: SKIPPED" >> $GITHUB_STEP_SUMMARY
+        else
+          echo "❌ **Security Analysis**: FAILED" >> $GITHUB_STEP_SUMMARY
+        fi
+        
+        # Performance Analysis Results
+        if [ "${{ needs.claude-performance-analysis.result }}" = "success" ]; then
+          echo "✅ **Performance Analysis**: COMPLETED" >> $GITHUB_STEP_SUMMARY
+        elif [ "${{ needs.claude-performance-analysis.result }}" = "skipped" ]; then
+          echo "⏭️ **Performance Analysis**: SKIPPED" >> $GITHUB_STEP_SUMMARY
+        else
+          echo "❌ **Performance Analysis**: FAILED" >> $GITHUB_STEP_SUMMARY
+        fi
+        
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "## Analysis Artifacts" >> $GITHUB_STEP_SUMMARY
+        echo "All analysis results have been uploaded as workflow artifacts and can be downloaded for detailed review." >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "## Next Steps" >> $GITHUB_STEP_SUMMARY
+        echo "1. Review detailed analysis reports in the artifacts" >> $GITHUB_STEP_SUMMARY
+        echo "2. Address any critical issues identified" >> $GITHUB_STEP_SUMMARY
+        echo "3. Consider implementing recommended optimizations" >> $GITHUB_STEP_SUMMARY
+        echo "4. Update documentation based on analysis findings" >> $GITHUB_STEP_SUMMARY
+        
+        # List available artifacts
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "## Available Artifacts" >> $GITHUB_STEP_SUMMARY
+        if [ -d "analysis-results" ]; then
+          find analysis-results -name "*.json" | while read file; do
+            echo "- $(basename $(dirname $file))" >> $GITHUB_STEP_SUMMARY
+          done
+        fi
