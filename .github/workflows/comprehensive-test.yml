@@ -364,8 +364,11 @@ jobs:
         cache: 'npm'
         cache-dependency-path: frontend/package-lock.json
 
-    - name: Ensure node_modules exists
-      run: mkdir -p node_modules
+    - name: Ensure cache paths exist
+      run: |
+        mkdir -p node_modules
+        mkdir -p ~/.npm
+    
     - uses: actions/cache@v3
       with:
         path: |
