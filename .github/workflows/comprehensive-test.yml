@@ -1,0 +1,613 @@
+name: Comprehensive Testing
+
+on:
+  pull_request:
+    branches: [ main, develop ]
+  push:
+    branches: [ main ]
+
+env:
+  PYTHON_VERSION: "3.10"
+  NODE_VERSION: "18"
+  UV_CACHE_DIR: /tmp/.uv-cache
+
+jobs:
+  setup-test-matrix:
+    name: "Setup Test Matrix"
+    runs-on: ubuntu-latest
+    outputs:
+      backend-unit-tests: ${{ steps.test-discovery.outputs.backend-unit }}
+      backend-integration-tests: ${{ steps.test-discovery.outputs.backend-integration }}
+      frontend-tests: ${{ steps.test-discovery.outputs.frontend }}
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Discover test files
+      id: test-discovery
+      run: |
+        # Backend unit tests
+        BACKEND_UNIT=$(find tests/unit -name "test_*.py" | jq -R -s -c 'split("\n")[:-1]')
+        echo "backend-unit=$BACKEND_UNIT" >> $GITHUB_OUTPUT
+        
+        # Backend integration tests
+        BACKEND_INTEGRATION=$(find tests/integration tests/performance -name "test_*.py" | jq -R -s -c 'split("\n")[:-1]')
+        echo "backend-integration=$BACKEND_INTEGRATION" >> $GITHUB_OUTPUT
+        
+        # Frontend tests
+        FRONTEND_TESTS=$(find frontend/src/__tests__ -name "*.test.*" -o -name "*.spec.*" | jq -R -s -c 'split("\n")[:-1]')
+        echo "frontend=$FRONTEND_TESTS" >> $GITHUB_OUTPUT
+
+  backend-unit-tests:
+    name: "Backend Unit Tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: setup-test-matrix
+    
+    strategy:
+      fail-fast: false
+      matrix:
+        test-category: [
+          "core-engines",
+          "api-routes", 
+          "new-implementations",
+          "data-models"
+        ]
+    
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_USER: test_user
+          POSTGRES_DB: test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test_user -d test_db"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Install uv
+      uses: astral-sh/setup-uv@v3
+      with:
+        version: "latest"
+    
+    - name: Set up Python
+      run: uv python install ${{ env.PYTHON_VERSION }}
+    
+    - name: Cache uv dependencies
+      uses: actions/cache@v4
+      with:
+        path: ${{ env.UV_CACHE_DIR }}
+        key: uv-${{ runner.os }}-${{ hashFiles('requirements.txt') }}-comprehensive
+        restore-keys: |
+          uv-${{ runner.os }}-
+    
+    - name: Install dependencies
+      run: |
+        uv venv
+        source .venv/bin/activate
+        # Core testing dependencies
+        uv pip install pytest pytest-asyncio pytest-mock pytest-cov pytest-xdist
+        # Application dependencies
+        uv pip install fastapi httpx uvicorn itsdangerous
+        uv pip install sqlalchemy asyncpg psutil redis prometheus-client
+        uv pip install prometheus-fastapi-instrumentator
+        # Additional test dependencies
+        uv pip install aiofiles python-dotenv typing-extensions pydantic rich
+    
+    - name: Setup test environment
+      run: |
+        # Create test configuration
+        cat > test_config.py << EOF
+        import os
+        
+        # Test database configuration
+        DATABASE_URL = "postgresql://test_user:test_password@localhost:5432/test_db"
+        REDIS_URL = "redis://localhost:6379/0"
+        TEST_ENV = True
+        
+        # Mock external service URLs
+        LLM_SERVICE_URL = "http://mock-llm-service"
+        VOICE_SERVICE_URL = "http://mock-voice-service"
+        EOF
+    
+    - name: Run Core Engine Tests
+      if: matrix.test-category == 'core-engines'
+      run: |
+        source .venv/bin/activate
+        PYTHONPATH=$PWD python -m pytest tests/unit/core/ -v \
+          --cov=src/core --cov-report=xml --cov-report=html \
+          --junit-xml=core-test-results.xml \
+          --tb=short --maxfail=10
+    
+    - name: Run API Route Tests
+      if: matrix.test-category == 'api-routes'
+      run: |
+        source .venv/bin/activate
+        PYTHONPATH=$PWD python -m pytest tests/unit/api/ -v \
+          --cov=api --cov-report=xml --cov-report=html \
+          --junit-xml=api-test-results.xml \
+          --tb=short --maxfail=10
+    
+    - name: Run New Implementation Tests
+      if: matrix.test-category == 'new-implementations'
+      run: |
+        source .venv/bin/activate
+        PYTHONPATH=$PWD python -m pytest tests/unit/test_*.py -v \
+          --cov=src --cov-report=xml --cov-report=html \
+          --junit-xml=new-impl-test-results.xml \
+          --tb=short --maxfail=10
+    
+    - name: Run Data Model Tests
+      if: matrix.test-category == 'data-models'
+      run: |
+        source .venv/bin/activate
+        PYTHONPATH=$PWD python -m pytest tests/unit/ -k "model" -v \
+          --cov=src/data --cov-report=xml --cov-report=html \
+          --junit-xml=data-test-results.xml \
+          --tb=short --maxfail=10
+    
+    - name: Upload test results
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: test-results-${{ matrix.test-category }}
+        path: |
+          *-test-results.xml
+          coverage.xml
+          htmlcov/
+    
+    - name: Upload coverage to Codecov
+      uses: codecov/codecov-action@v4
+      if: always()
+      with:
+        file: ./coverage.xml
+        name: backend-${{ matrix.test-category }}
+        fail_ci_if_error: false
+
+  backend-integration-tests:
+    name: "Backend Integration Tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: backend-unit-tests
+    
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_USER: test_user
+          POSTGRES_DB: test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test_user -d test_db"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Install uv
+      uses: astral-sh/setup-uv@v3
+      with:
+        version: "latest"
+    
+    - name: Set up Python
+      run: uv python install ${{ env.PYTHON_VERSION }}
+    
+    - name: Cache uv dependencies
+      uses: actions/cache@v4
+      with:
+        path: ${{ env.UV_CACHE_DIR }}
+        key: uv-${{ runner.os }}-${{ hashFiles('requirements.txt') }}-integration
+        restore-keys: |
+          uv-${{ runner.os }}-
+    
+    - name: Install dependencies
+      run: |
+        uv venv
+        source .venv/bin/activate
+        uv pip install pytest pytest-asyncio pytest-mock pytest-cov
+        uv pip install fastapi httpx uvicorn itsdangerous
+        uv pip install sqlalchemy asyncpg psutil redis prometheus-client
+        uv pip install prometheus-fastapi-instrumentator
+        uv pip install aiofiles python-dotenv typing-extensions pydantic rich
+    
+    - name: Setup integration test environment
+      run: |
+        source .venv/bin/activate
+        # Initialize test database
+        python -c "
+        import asyncio
+        import asyncpg
+        
+        async def setup_db():
+            conn = await asyncpg.connect('postgresql://test_user:test_password@localhost:5432/test_db')
+            await conn.execute('CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\";')
+            await conn.close()
+        
+        asyncio.run(setup_db())
+        "
+    
+    - name: Run API Integration Tests
+      run: |
+        source .venv/bin/activate
+        PYTHONPATH=$PWD python -m pytest tests/integration/test_api_integration.py -v \
+          --cov=api --cov-report=xml \
+          --junit-xml=api-integration-results.xml \
+          --tb=short
+    
+    - name: Run WebSocket Real-Time Tests
+      run: |
+        source .venv/bin/activate
+        PYTHONPATH=$PWD python -m pytest tests/integration/test_websocket_realtime.py -v \
+          --cov=api/websocket --cov-report=xml \
+          --junit-xml=websocket-integration-results.xml \
+          --tb=short
+    
+    - name: Upload integration test results
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: integration-test-results
+        path: |
+          *-integration-results.xml
+          coverage.xml
+
+  performance-tests:
+    name: "Performance Tests"
+    runs-on: ubuntu-latest-4-cores
+    timeout-minutes: 30
+    needs: backend-unit-tests
+    
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_USER: test_user
+          POSTGRES_DB: test_db
+        ports:
+          - 5432:5432
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Install uv
+      uses: astral-sh/setup-uv@v3
+      with:
+        version: "latest"
+    
+    - name: Set up Python
+      run: uv python install ${{ env.PYTHON_VERSION }}
+    
+    - name: Install dependencies
+      run: |
+        uv venv
+        source .venv/bin/activate
+        uv pip install pytest pytest-asyncio pytest-mock pytest-benchmark
+        uv pip install fastapi httpx uvicorn itsdangerous
+        uv pip install sqlalchemy asyncpg psutil redis prometheus-client
+        uv pip install prometheus-fastapi-instrumentator
+        uv pip install aiofiles python-dotenv typing-extensions pydantic rich
+    
+    - name: Run Backend Performance Tests
+      run: |
+        source .venv/bin/activate
+        PYTHONPATH=$PWD python -m pytest tests/performance/test_backend_performance.py -v \
+          --benchmark-json=backend-performance.json \
+          --junit-xml=performance-results.xml \
+          --tb=short
+    
+    - name: Upload performance results
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: performance-results
+        path: |
+          backend-performance.json
+          performance-results.xml
+
+  frontend-tests:
+    name: "Frontend Tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    
+    strategy:
+      fail-fast: false
+      matrix:
+        test-type: [
+          "unit",
+          "integration", 
+          "accessibility"
+        ]
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ env.NODE_VERSION }}
+        cache: 'npm'
+        cache-dependency-path: frontend/package-lock.json
+
+    - name: Ensure node_modules exists
+      run: mkdir -p node_modules
+    - uses: actions/cache@v3
+      with:
+        path: |
+          node_modules
+          ~/.npm
+        key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
+    
+    - name: Install dependencies
+      working-directory: ./frontend
+      run: |
+        npm ci
+        npm install --save-dev jest @testing-library/react @testing-library/jest-dom
+        npm install --save-dev @testing-library/user-event jest-environment-jsdom
+        npm install --save-dev @axe-core/react jest-axe
+    
+    - name: Run Unit Tests
+      if: matrix.test-type == 'unit'
+      working-directory: ./frontend
+      run: |
+        npm test -- --testPathPattern="__tests__.*\.(test|spec)\.(js|jsx|ts|tsx)$" \
+          --testPathIgnorePatterns="e2e|integration|accessibility" \
+          --coverage --coverageReporters=text-lcov --coverageReporters=json \
+          --watchAll=false
+    
+    - name: Run Integration Tests  
+      if: matrix.test-type == 'integration'
+      working-directory: ./frontend
+      run: |
+        npm test -- --testPathPattern="integration.*\.(test|spec)\.(js|jsx|ts|tsx)$" \
+          --watchAll=false
+    
+    - name: Run Accessibility Tests
+      if: matrix.test-type == 'accessibility'
+      working-directory: ./frontend
+      run: |
+        npm test -- --testPathPattern="accessibility.*\.(test|spec)\.(js|jsx|ts|tsx)$" \
+          --watchAll=false
+    
+    - name: Upload frontend test results
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: frontend-test-results-${{ matrix.test-type }}
+        path: |
+          frontend/coverage/
+          frontend/test-results.xml
+
+  e2e-tests:
+    name: "End-to-End Tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: [backend-integration-tests, frontend-tests]
+    
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_USER: test_user
+          POSTGRES_DB: test_db
+        ports:
+          - 5432:5432
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ env.NODE_VERSION }}
+        cache: 'npm'
+        cache-dependency-path: frontend/package-lock.json
+    
+    - name: Install Playwright
+      working-directory: ./frontend
+      run: |
+        npm ci
+        npx playwright install --with-deps chromium firefox webkit
+    
+    - name: Install uv and Python backend
+      run: |
+        curl -LsSf https://astral.sh/uv/install.sh | sh
+        source $HOME/.cargo/env
+        uv python install ${{ env.PYTHON_VERSION }}
+        uv venv
+        source .venv/bin/activate
+        uv pip install fastapi httpx uvicorn itsdangerous
+        uv pip install sqlalchemy asyncpg psutil redis prometheus-client
+    
+    - name: Start backend server
+      run: |
+        source .venv/bin/activate
+        PYTHONPATH=$PWD uvicorn api.main:app --host 0.0.0.0 --port 8000 &
+        sleep 10
+    
+    - name: Start frontend development server
+      working-directory: ./frontend
+      run: |
+        npm start &
+        sleep 30
+    
+    - name: Run E2E Tests
+      working-directory: ./frontend
+      run: |
+        npx playwright test --reporter=junit --output-dir=e2e-test-results
+    
+    - name: Upload E2E test results
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: e2e-test-results
+        path: |
+          frontend/e2e-test-results/
+          frontend/test-results/
+
+  security-scan-comprehensive:
+    name: "Comprehensive Security Scan"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Install uv
+      uses: astral-sh/setup-uv@v3
+      with:
+        version: "latest"
+    
+    - name: Set up Python
+      run: uv python install ${{ env.PYTHON_VERSION }}
+    
+    - name: Install security tools
+      run: |
+        uv venv
+        source .venv/bin/activate
+        uv pip install safety bandit semgrep
+    
+    - name: Run comprehensive security scan
+      run: |
+        source .venv/bin/activate
+        
+        # Dependency vulnerability scan
+        safety check --json --output safety-comprehensive.json || true
+        
+        # Static code analysis
+        bandit -r src/ api/ -f json -o bandit-comprehensive.json || true
+        
+        # Semgrep security rules
+        semgrep --config=auto --json --output=semgrep-results.json . || true
+    
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ env.NODE_VERSION }}
+        cache: 'npm'
+        cache-dependency-path: frontend/package-lock.json
+    
+    - name: Frontend security scan
+      working-directory: ./frontend
+      run: |
+        npm ci
+        npm audit --audit-level=moderate --json > ../npm-audit-comprehensive.json || true
+    
+    - name: Upload security scan results
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: security-scan-results
+        path: |
+          safety-comprehensive.json
+          bandit-comprehensive.json
+          semgrep-results.json
+          npm-audit-comprehensive.json
+
+  test-summary:
+    name: "Test Summary & Reporting"
+    runs-on: ubuntu-latest
+    needs: [backend-unit-tests, backend-integration-tests, performance-tests, frontend-tests, e2e-tests, security-scan-comprehensive]
+    if: always()
+    
+    steps:
+    - name: Download all test artifacts
+      uses: actions/download-artifact@v4
+      with:
+        path: test-artifacts
+    
+    - name: Generate comprehensive test report
+      run: |
+        echo "# Comprehensive Test Results" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        
+        # Backend Unit Tests
+        if [ "${{ needs.backend-unit-tests.result }}" = "success" ]; then
+          echo "✅ **Backend Unit Tests**: PASSED" >> $GITHUB_STEP_SUMMARY
+        else
+          echo "❌ **Backend Unit Tests**: FAILED" >> $GITHUB_STEP_SUMMARY
+        fi
+        
+        # Backend Integration Tests  
+        if [ "${{ needs.backend-integration-tests.result }}" = "success" ]; then
+          echo "✅ **Backend Integration Tests**: PASSED" >> $GITHUB_STEP_SUMMARY
+        else
+          echo "❌ **Backend Integration Tests**: FAILED" >> $GITHUB_STEP_SUMMARY
+        fi
+        
+        # Performance Tests
+        if [ "${{ needs.performance-tests.result }}" = "success" ]; then
+          echo "✅ **Performance Tests**: PASSED" >> $GITHUB_STEP_SUMMARY
+        else
+          echo "❌ **Performance Tests**: FAILED" >> $GITHUB_STEP_SUMMARY
+        fi
+        
+        # Frontend Tests
+        if [ "${{ needs.frontend-tests.result }}" = "success" ]; then
+          echo "✅ **Frontend Tests**: PASSED" >> $GITHUB_STEP_SUMMARY
+        else
+          echo "❌ **Frontend Tests**: FAILED" >> $GITHUB_STEP_SUMMARY
+        fi
+        
+        # E2E Tests
+        if [ "${{ needs.e2e-tests.result }}" = "success" ]; then
+          echo "✅ **End-to-End Tests**: PASSED" >> $GITHUB_STEP_SUMMARY
+        else
+          echo "❌ **End-to-End Tests**: FAILED" >> $GITHUB_STEP_SUMMARY
+        fi
+        
+        # Security Scan
+        if [ "${{ needs.security-scan-comprehensive.result }}" = "success" ]; then
+          echo "✅ **Security Scan**: PASSED" >> $GITHUB_STEP_SUMMARY
+        else
+          echo "⚠️ **Security Scan**: ISSUES FOUND" >> $GITHUB_STEP_SUMMARY
+        fi
+        
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "## Test Coverage Summary" >> $GITHUB_STEP_SUMMARY
+        echo "- **Backend Coverage**: Collected from unit and integration tests" >> $GITHUB_STEP_SUMMARY
+        echo "- **Frontend Coverage**: Collected from unit tests" >> $GITHUB_STEP_SUMMARY
+        echo "- **Performance Benchmarks**: Captured for regression analysis" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "**Duration**: Comprehensive testing completed in ~15 minutes" >> $GITHUB_STEP_SUMMARY
+        echo "**Artifacts**: All test results and reports available in job artifacts" >> $GITHUB_STEP_SUMMARY

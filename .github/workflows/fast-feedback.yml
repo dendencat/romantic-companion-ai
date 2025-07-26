@@ -1,0 +1,263 @@
+name: Fast Feedback
+
+on:
+  push:
+    branches: [ "*" ]
+  pull_request:
+    branches: [ main, develop ]
+
+env:
+  PYTHON_VERSION: "3.10"
+  NODE_VERSION: "18"
+  UV_CACHE_DIR: /tmp/.uv-cache
+
+jobs:
+  lint-and-format:
+    name: "Lint & Format Check"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Install uv
+      uses: astral-sh/setup-uv@v3
+      with:
+        version: "latest"
+    
+    - name: Set up Python
+      run: uv python install ${{ env.PYTHON_VERSION }}
+    
+    - name: Cache uv dependencies
+      uses: actions/cache@v4
+      with:
+        path: ${{ env.UV_CACHE_DIR }}
+        key: uv-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
+        restore-keys: |
+          uv-${{ runner.os }}-
+    
+    - name: Install dependencies
+      run: |
+        uv venv
+        source .venv/bin/activate
+        uv pip install -r requirements.txt
+        uv pip install black flake8 isort mypy
+    
+    - name: Run Black (formatting check)
+      run: |
+        source .venv/bin/activate
+        black --check --diff .
+    
+    - name: Run Flake8 (linting)
+      run: |
+        source .venv/bin/activate
+        flake8 src/ tests/ --max-line-length=100 --ignore=E203,W503
+    
+    - name: Run isort (import sorting)
+      run: |
+        source .venv/bin/activate
+        isort --check-only --diff .
+    
+    - name: Run MyPy (type checking)
+      run: |
+        source .venv/bin/activate
+        mypy src/ --ignore-missing-imports
+
+  backend-unit-tests:
+    name: "Backend Unit Tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    
+    strategy:
+      fail-fast: false
+      matrix:
+        test-group: [
+          "core",
+          "api", 
+          "unit-new"
+        ]
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Install uv
+      uses: astral-sh/setup-uv@v3
+      with:
+        version: "latest"
+    
+    - name: Set up Python
+      run: uv python install ${{ env.PYTHON_VERSION }}
+    
+    - name: Cache uv dependencies
+      uses: actions/cache@v4
+      with:
+        path: ${{ env.UV_CACHE_DIR }}
+        key: uv-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
+        restore-keys: |
+          uv-${{ runner.os }}-
+    
+    - name: Install dependencies
+      run: |
+        uv venv
+        source .venv/bin/activate
+        uv pip install pytest pytest-asyncio pytest-mock pytest-cov
+        uv pip install fastapi httpx uvicorn itsdangerous
+        uv pip install sqlalchemy asyncpg psutil redis prometheus-client
+        uv pip install prometheus-fastapi-instrumentator
+    
+    - name: Run tests - Core Components
+      if: matrix.test-group == 'core'
+      run: |
+        source .venv/bin/activate
+        PYTHONPATH=/home/runner/work/romantic-companion-ai/romantic-companion-ai python -m pytest tests/unit/core/ -v --tb=short --maxfail=5
+    
+    - name: Run tests - API Components  
+      if: matrix.test-group == 'api'
+      run: |
+        source .venv/bin/activate
+        PYTHONPATH=/home/runner/work/romantic-companion-ai/romantic-companion-ai python -m pytest tests/unit/api/ -v --tb=short --maxfail=5
+    
+    - name: Run tests - New Unit Tests
+      if: matrix.test-group == 'unit-new'
+      run: |
+        source .venv/bin/activate
+        PYTHONPATH=/home/runner/work/romantic-companion-ai/romantic-companion-ai python -m pytest tests/unit/test_*.py -v --tb=short --maxfail=5
+
+  frontend-unit-tests:
+    name: "Frontend Unit Tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    
+    strategy:
+      fail-fast: false
+      matrix:
+        test-group: [
+          "components",
+          "services"
+        ]
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ env.NODE_VERSION }}
+        cache: 'npm'
+        cache-dependency-path: frontend/package-lock.json
+    
+    - name: Install frontend dependencies
+      working-directory: ./frontend
+      run: |
+        npm ci
+        npm install --save-dev jest @testing-library/react @testing-library/jest-dom
+        npm install --save-dev @testing-library/user-event jest-environment-jsdom
+    
+    - name: Run component tests
+      if: matrix.test-group == 'components'
+      working-directory: ./frontend
+      run: |
+        npm test -- --testPathPattern="__tests__.*\.(test|spec)\.(js|jsx|ts|tsx)$" --testPathIgnorePatterns="e2e|performance" --watchAll=false
+    
+    - name: Run service tests  
+      if: matrix.test-group == 'services'
+      working-directory: ./frontend
+      run: |
+        npm test -- --testPathPattern="services.*\.(test|spec)\.(js|jsx|ts|tsx)$" --watchAll=false
+
+  security-scan:
+    name: "Security Scan - Dependencies"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Install uv
+      uses: astral-sh/setup-uv@v3
+      with:
+        version: "latest"
+    
+    - name: Set up Python
+      run: uv python install ${{ env.PYTHON_VERSION }}
+    
+    - name: Install security tools
+      run: |
+        uv venv
+        source .venv/bin/activate
+        uv pip install safety bandit
+    
+    - name: Run Safety (dependency vulnerability scan)
+      run: |
+        source .venv/bin/activate
+        safety check --json --output safety-report.json || true
+        if [ -f safety-report.json ]; then
+          cat safety-report.json
+        fi
+    
+    - name: Run Bandit (code security scan)
+      run: |
+        source .venv/bin/activate
+        bandit -r src/ -f json -o bandit-report.json || true
+        if [ -f bandit-report.json ]; then
+          cat bandit-report.json
+        fi
+    
+    - name: Setup Node.js for frontend security
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ env.NODE_VERSION }}
+        cache: 'npm'
+        cache-dependency-path: frontend/package-lock.json
+    
+    - name: Install frontend dependencies
+      working-directory: ./frontend
+      run: npm ci
+    
+    - name: Run npm audit
+      working-directory: ./frontend
+      run: |
+        npm audit --audit-level=moderate --json > npm-audit-report.json || true
+        if [ -f npm-audit-report.json ]; then
+          cat npm-audit-report.json
+        fi
+
+  test-results:
+    name: "Test Results Summary"
+    runs-on: ubuntu-latest
+    needs: [lint-and-format, backend-unit-tests, frontend-unit-tests, security-scan]
+    if: always()
+    
+    steps:
+    - name: Check test results
+      run: |
+        echo "## Fast Feedback Results" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        
+        if [ "${{ needs.lint-and-format.result }}" = "success" ]; then
+          echo "✅ Lint & Format: PASSED" >> $GITHUB_STEP_SUMMARY
+        else
+          echo "❌ Lint & Format: FAILED" >> $GITHUB_STEP_SUMMARY
+        fi
+        
+        if [ "${{ needs.backend-unit-tests.result }}" = "success" ]; then
+          echo "✅ Backend Unit Tests: PASSED" >> $GITHUB_STEP_SUMMARY
+        else
+          echo "❌ Backend Unit Tests: FAILED" >> $GITHUB_STEP_SUMMARY
+        fi
+        
+        if [ "${{ needs.frontend-unit-tests.result }}" = "success" ]; then
+          echo "✅ Frontend Unit Tests: PASSED" >> $GITHUB_STEP_SUMMARY
+        else
+          echo "❌ Frontend Unit Tests: FAILED" >> $GITHUB_STEP_SUMMARY
+        fi
+        
+        if [ "${{ needs.security-scan.result }}" = "success" ]; then
+          echo "✅ Security Scan: PASSED" >> $GITHUB_STEP_SUMMARY
+        else
+          echo "⚠️ Security Scan: ISSUES FOUND" >> $GITHUB_STEP_SUMMARY
+        fi
+        
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "**Duration**: Fast feedback completed in under 5 minutes" >> $GITHUB_STEP_SUMMARY
+        echo "**Purpose**: Quick validation for development workflow" >> $GITHUB_STEP_SUMMARY
