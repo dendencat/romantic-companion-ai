@@ -22,14 +22,22 @@ env:
   NODE_VERSION: "18"
 
 jobs:
-  claude-code-review:
-    name: "Claude Code Review"
+  analyze:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      pull-requests: write
-      issues: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run local action
+        uses: ./claude-code-base-action
+  # claude-code-review:
+  #   name: "Claude Code Review"
+  #   runs-on: ubuntu-latest
+  #   timeout-minutes: 15
+  #   permissions:
+  #     contents: read
+  #     pull-requests: write
+  #     issues: write
     
     steps:
     - name: Checkout repository
