@@ -20,3 +20,10 @@ _doc/security/
 *.pyc
 *.pyo
 __pycache__/
+
+ # Ignore venv
+venv/
+.env
+
+ # Ignore node_modules
+node_modules/
