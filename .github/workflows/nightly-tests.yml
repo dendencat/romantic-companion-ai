@@ -445,7 +445,7 @@ jobs:
         
         # Comprehensive dependency vulnerability scan
         echo "Running dependency vulnerability scans..."
-        safety check --json --output safety-deep-scan.json || true
+        safety check --output json > safety-deep-scan.json || true
         pip-audit --format=json --output=pip-audit-results.json || true
         
         # Deep static code analysis
