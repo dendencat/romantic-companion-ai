@@ -88,7 +88,7 @@
     "@storybook/addon-interactions": "^6.5.16",
     "@storybook/addon-links": "^6.5.16",
     "@storybook/builder-vite": "^0.4.2",
-    "@storybook/react": "^6.5.16",
+    "@storybook/react": "^11.0.5",
     "@storybook/testing-library": "^0.0.13",
     "cypress": "^12.5.1",
     "cypress-axe": "^1.4.0",
